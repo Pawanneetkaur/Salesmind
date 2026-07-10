@@ -1,0 +1,205 @@
+"""SalesMind API.
+
+REST  /api/calls/upload   – batch pipeline for recorded calls
+WS    /ws/live            – streaming pipeline for live microphone sessions
+REST  /api/knowledge      – KT document management (RAG corpus)
+
+Both pipelines share the same analysis core: STT -> tone -> engagement -> coach.
+"""
+import asyncio
+import json
+import os
+import tempfile
+import uuid
+
+import numpy as np
+from fastapi import (FastAPI, File, UploadFile, WebSocket,
+                     WebSocketDisconnect, HTTPException)
+from fastapi.middleware.cors import CORSMiddleware
+
+from . import stt, tone
+from .config import CALLS_DIR, SAMPLE_RATE
+from .coach import live_tip, post_call_summary
+from .engagement import EngagementTracker
+from .rag import kb
+
+app = FastAPI(title="SalesMind")
+app.add_middleware(CORSMiddleware, allow_origins=["*"],
+                   allow_methods=["*"], allow_headers=["*"])
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True}
+
+
+# ------------------------------------------------------------- knowledge/RAG
+
+@app.get("/api/knowledge")
+def list_knowledge():
+    return {"documents": kb.documents(), "chunks": len(kb.chunks)}
+
+
+@app.post("/api/knowledge")
+async def upload_knowledge(file: UploadFile = File(...)):
+    if not file.filename.lower().endswith((".md", ".txt", ".pdf", ".docx")):
+        raise HTTPException(400, "Supported: .md .txt .pdf .docx")
+    n = kb.add_document(file.filename, await file.read())
+    return {"filename": file.filename, "chunks_indexed": n}
+
+
+# --------------------------------------------------------- batch (recorded)
+
+def identify_salesperson(utterances: list[dict]) -> str:
+    """Heuristic: the salesperson usually opens the call and talks more."""
+    if not utterances:
+        return "A"
+    words = {"A": 0, "B": 0}
+    for u in utterances:
+        words[u["speaker"]] += len(u["text"].split())
+    opener = utterances[0]["speaker"]
+    dominant = max(words, key=words.get)
+    return opener if opener == dominant else dominant
+
+
+def analyze_call(wav_path: str) -> dict:
+    utterances = stt.transcribe_file(wav_path)
+    if not utterances:
+        return {"error": "No speech detected in the audio."}
+    pcm = stt.load_pcm(wav_path)
+    stt.assign_speakers(utterances, pcm)
+    for u in utterances:
+        tone.analyze_utterance(u, pcm)
+
+    salesperson = identify_salesperson(utterances)
+    tracker = EngagementTracker()
+    timeline = []
+    for u in utterances:
+        state = tracker.update(u, is_client=(u["speaker"] != salesperson))
+        u["role"] = "sales" if u["speaker"] == salesperson else "client"
+        timeline.append({"time": u["end"], "score": state["score"],
+                         "mode": state["mode"]})
+
+    engagement = tracker.state(utterances[-1]["end"])
+    summary = post_call_summary(utterances, engagement, salesperson)
+    return {
+        "utterances": [
+            {k: u[k] for k in ("text", "start", "end", "role", "tone")}
+            for u in utterances
+        ],
+        "engagement": engagement,
+        "engagement_timeline": timeline,
+        "summary": summary,
+    }
+
+
+@app.post("/api/calls/upload")
+async def upload_call(file: UploadFile = File(...)):
+    raw = tempfile.NamedTemporaryFile(
+        suffix=os.path.splitext(file.filename)[1] or ".bin", delete=False).name
+    with open(raw, "wb") as f:
+        f.write(await file.read())
+    try:
+        wav = stt.convert_to_wav16k(raw)
+        result = await asyncio.to_thread(analyze_call, wav)
+    except RuntimeError as e:
+        raise HTTPException(500, str(e))
+    finally:
+        os.unlink(raw)
+    call_id = uuid.uuid4().hex[:12]
+    result["id"] = call_id
+    result["filename"] = file.filename
+    (CALLS_DIR / f"{call_id}.json").write_text(json.dumps(result))
+    return result
+
+
+@app.get("/api/calls")
+def list_calls():
+    out = []
+    for p in sorted(CALLS_DIR.glob("*.json"), key=os.path.getmtime, reverse=True):
+        d = json.loads(p.read_text())
+        out.append({"id": d["id"], "filename": d.get("filename", ""),
+                    "level": d.get("engagement", {}).get("level"),
+                    "score": d.get("engagement", {}).get("score")})
+    return out
+
+
+@app.get("/api/calls/{call_id}")
+def get_call(call_id: str):
+    p = CALLS_DIR / f"{call_id}.json"
+    if not p.exists():
+        raise HTTPException(404, "Call not found")
+    return json.loads(p.read_text())
+
+
+# ------------------------------------------------------------- live (stream)
+
+TIP_INTERVAL_S = 18  # minimum seconds between coaching tips
+
+
+@app.websocket("/ws/live")
+async def live_session(ws: WebSocket):
+    """Protocol:
+      client -> binary frames: PCM16 mono 16 kHz audio
+      client -> text frames:   {"event":"speaker","role":"sales"|"client"}
+                               {"event":"end"}
+      server -> {"type":"partial"|"utterance"|"engagement"|"tip"|"summary"}
+    In live mode the mic mostly captures the salesperson; the UI provides a
+    toggle to mark who is currently speaking (speakerphone use case).
+    """
+    await ws.accept()
+    session = stt.StreamingSession()
+    tracker = EngagementTracker()
+    utterances: list[dict] = []
+    current_role = "sales"
+    last_tip_t = -999.0
+    recent_text: list[str] = []
+
+    async def handle_final(u: dict):
+        nonlocal last_tip_t
+        u["role"] = current_role
+        u["speaker"] = "A" if current_role == "sales" else "B"
+        tone.analyze_utterance(u, None)  # prosody added post-call from buffer
+        state = tracker.update(u, is_client=(current_role == "client"))
+        utterances.append(u)
+        recent_text.append(f"[{current_role.upper()}] {u['text']}")
+        await ws.send_json({"type": "utterance", "text": u["text"],
+                            "role": current_role, "tone": u["tone"]})
+        await ws.send_json({"type": "engagement", **state})
+        if u["end"] - last_tip_t >= TIP_INTERVAL_S:
+            last_tip_t = u["end"]
+            tip = await asyncio.to_thread(
+                live_tip, "\n".join(recent_text[-10:]), state, u["tone"])
+            await ws.send_json(tip)
+
+    try:
+        while True:
+            msg = await ws.receive()
+            if "bytes" in msg and msg["bytes"]:
+                res = session.accept(msg["bytes"])
+                if res is None:
+                    continue
+                if res["type"] == "partial":
+                    await ws.send_json({"type": "partial", "text": res["text"]})
+                else:
+                    await handle_final(res["utterance"])
+            elif "text" in msg and msg["text"]:
+                data = json.loads(msg["text"])
+                if data.get("event") == "speaker":
+                    current_role = data.get("role", "sales")
+                elif data.get("event") == "end":
+                    for u in session.finish():
+                        await handle_final(u)
+                    # enrich tones with prosody from the buffered session audio
+                    pcm = session.pcm()
+                    for u in utterances:
+                        tone.analyze_utterance(u, pcm)
+                    engagement = tracker.state(
+                        utterances[-1]["end"] if utterances else 0)
+                    summary = await asyncio.to_thread(
+                        post_call_summary, utterances, engagement, "A")
+                    await ws.send_json({"type": "summary",
+                                        "engagement": engagement,
+                                        "summary": summary})
+    except WebSocketDisconnect:
+        pass

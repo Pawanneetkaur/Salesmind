@@ -1,0 +1,13 @@
+# python
+__pycache__/
+*.pyc
+.venv/
+backend/models/
+backend/storage/
+
+# node
+node_modules/
+frontend/dist/
+
+# env
+.env
