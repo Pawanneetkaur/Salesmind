@@ -1,4 +1,5 @@
 # SalesMind
+[![Tests](https://github.com/Pawanneetkaur/Salesmind/actions/workflows/tests.yml/badge.svg)](https://github.com/Pawanneetkaur/Salesmind/actions/workflows/tests.yml)
 
 **AI coaching for salespeople — live, honest, and grounded in your own playbooks.**
 
