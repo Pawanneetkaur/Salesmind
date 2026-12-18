@@ -1,137 +1,212 @@
 # SalesMind
+
+### Real-time AI Sales Intelligence & Coaching Platform
+
 [![Tests](https://github.com/Pawanneetkaur/Salesmind/actions/workflows/tests.yml/badge.svg)](https://github.com/Pawanneetkaur/Salesmind/actions/workflows/tests.yml)
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-20232A?logo=react)
+![RAG](https://img.shields.io/badge/AI-RAG-blueviolet)
+![WebSocket](https://img.shields.io/badge/Streaming-WebSocket-orange)
 
-**AI coaching for salespeople — live, honest, and grounded in your own playbooks.**
+> Not every sales conversation should end in a sale.
+> Good intelligence knows when to close, nurture, or walk away.
 
-SalesMind listens to sales conversations (live from the microphone, or from
-uploaded recordings), transcribes them with speaker separation, reads the tone
-of both the salesperson and the client, and coaches the salesperson in two
-ways:
+SalesMind transforms sales conversations into actionable intelligence through real-time speech recognition, conversational analytics, engagement scoring, and knowledge-grounded AI coaching.
 
-1. **In the moment** — short, actionable nudges while the call is happening
-   ("client just asked about pricing — anchor it against the cost of the
-   problem").
-2. **After the call** — a debrief: what happened, what went well, what to
-   improve, and realistic next steps.
+## ✨ Key Features
 
-### The honesty guarantee (anti-hallucination design)
+| Feature | Capability |
+|---|---|
+| 🎙️ Live Intelligence | Streaming transcription and actionable coaching |
+| 📊 Engagement Analytics | Dynamic client engagement scoring and conversation signals |
+| 🧠 Knowledge-Grounded AI | Retrieval-augmented coaching using business-specific documents |
+| 🎭 Tone Analysis | Sentiment, pitch, energy and speech-rate analysis |
+| 👥 Speaker Separation | Heuristic speaker identification for recorded calls |
+| 📋 Post-Call Intelligence | Conversation summaries, improvements and recommended next steps |
+| 🔄 Resilient AI | Pluggable LLM providers with deterministic fallback |
 
-Sales AI tools love to invent winning strategies for clients who were never
-interested. SalesMind refuses to, by design, with two independent layers:
+## 🧠 Beyond a Conventional AI Wrapper
 
-- **Engagement gate.** A deterministic engagement score (0–100) is computed
-  from observable signals only: buying-signal phrases, rejection phrases,
-  question-asking, answer length, sentiment, and talk ratio. If the client
-  rejected the pitch early or shows sustained disinterest, the coaching engine
-  is *locked* into `qualify_or_exit` mode — it is structurally unable to
-  suggest closing tactics for a dead lead, and the debrief says plainly that
-  the client wasn't interested.
-- **Knowledge grounding (RAG).** Upload your industry's knowledge-transfer
-  documents (playbooks, product sheets, objection guides). Coaching is
-  grounded in retrieved passages from *your* material, so the model can't
-  invent product facts or prices. A SaaS sales playbook is bundled as a demo;
-  replace it with any industry's documents — the engine is industry-agnostic.
+SalesMind combines deterministic decision-making with generative AI.
 
-### Zero-cost stack
+### Engagement-Aware Coaching
 
-| Concern | Choice | Cost | Disk |
-|---|---|---|---|
-| Speech-to-text | [Vosk](https://alphacephei.com/vosk/) small English model | free, offline | ~40 MB |
-| Tone / prosody | custom DSP (pitch via autocorrelation, RMS energy, speech rate) + VADER sentiment | free, offline | ~0 |
-| Speaker separation | per-utterance pitch clustering (k-means) with turn-taking fallback | free, offline | ~0 |
-| Retrieval (RAG) | scikit-learn TF-IDF | free, offline | ~0 |
-| LLM coaching | pluggable: **Groq free tier** (default) / Ollama (local) / built-in rule engine | free | ~0 |
+Client engagement is estimated using buying signals, rejection patterns, question detection, response length and sentiment.
 
-If no LLM is configured, the deterministic rule-based coach takes over —
-the app never breaks and never requires a credit card.
+The engagement engine selects one of three coaching modes:
 
-## Architecture
+| Mode | Strategy |
+|---|---|
+| `close` | Guide toward concrete next steps |
+| `nurture` | Explore requirements and build value |
+| `qualify_or_exit` | Respect disinterest and avoid unnecessary pressure |
 
+Talk ratio is tracked separately to identify conversations dominated by the salesperson.
+
+### Retrieval-Augmented Generation
+
+Business playbooks, product documentation and objection-handling guides can be uploaded in PDF, DOCX, TXT and Markdown formats.
+
+Documents are processed, chunked and indexed using TF-IDF retrieval. Relevant passages provide context to the coaching engine, reducing reliance on unsupported product claims.
+
+### Provider-Agnostic AI
+
+- Groq for cloud-based LLM inference
+- Ollama for local LLM inference
+- Deterministic rule-based coaching when no LLM is configured or inference fails
+
+## 🏗️ System Architecture
+
+```mermaid
+flowchart TD
+    A[Live Microphone] -->|WebSocket| C[FastAPI Backend]
+    B[Uploaded Recording] -->|REST API| C
+    C --> D[Vosk Speech Recognition]
+    D --> E[Speaker Attribution]
+    E --> F[Tone and Sentiment Analysis]
+    F --> G[Engagement Engine]
+    G --> H[Coaching Mode Selection]
+    I[Business Knowledge Documents] --> J[TF-IDF Retrieval]
+    J --> K[Coaching Engine]
+    H --> K
+    K --> L[Groq / Ollama / Rules]
+    L --> M[Live Recommendations]
+    L --> N[Post-Call Intelligence]
+    M --> O[React Dashboard]
+    N --> O
 ```
-                       ┌──────────────────────────────────────────────┐
-  live mic ──WebSocket──►                                             │
-                       │   shared analysis core                       │
-  recording ──REST─────►   STT (Vosk) → diarization → tone →          │
-                       │   engagement tracker ──► coaching mode gate  │
-  KT docs ──REST──────►│   TF-IDF retrieval ─────► LLM / rule coach   │
-                       │                                              │
-                       └───► live tips (WS) · debrief JSON (WS/REST)──┘
-```
 
-- `backend/` — Python / FastAPI
-  - `app/stt.py` — Vosk transcription (batch + streaming), pitch-based
-    two-speaker clustering
-  - `app/tone.py` — prosody + sentiment fusion into tone labels
-  - `app/engagement.py` — the engagement score and coaching-mode gate
-  - `app/rag.py` — KT document chunking + TF-IDF retrieval
-  - `app/coach.py` — provider-agnostic LLM layer with rule-based fallback
-  - `app/main.py` — REST + WebSocket API
-- `frontend/` — React (Vite): live session console, recording analyzer,
-  knowledge base manager
+## ⚙️ Technology Stack
 
-## Setup
+| Layer | Technology |
+|---|---|
+| Frontend | React, Vite |
+| Backend | Python, FastAPI, Uvicorn |
+| Real-Time Communication | WebSockets |
+| Speech Recognition | Vosk |
+| Audio Processing | FFmpeg, NumPy, Digital Signal Processing |
+| Sentiment Analysis | VADER |
+| Information Retrieval | scikit-learn, TF-IDF |
+| Generative AI | Groq, Ollama |
+| Testing | Pytest, FastAPI TestClient |
+| CI/CD | GitHub Actions |
+| Persistence | Local filesystem, JSON |
 
-Prereqs: Python 3.10+, Node 18+, and [ffmpeg](https://ffmpeg.org/download.html)
-on your PATH (used to convert uploaded audio).
+## 🛡️ Engineering & Reliability
+
+- 50 passing automated backend tests
+- Automated CI on pushes and pull requests
+- API contract and regression testing
+- File validation and upload size limits
+- Audio conversion timeout handling
+- Temporary audio file cleanup
+- Background execution of blocking audio processing
+- Graceful handling of malformed stored call records
+- Structured HTTP error responses
+- Deterministic testing without external AI service dependencies
+
+## 🔌 API Reference
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/health` | Service health |
+| GET | `/api/knowledge` | List indexed documents |
+| POST | `/api/knowledge` | Upload knowledge documents |
+| POST | `/api/calls/upload` | Analyze recorded conversations |
+| GET | `/api/calls` | Retrieve call history |
+| GET | `/api/calls/{call_id}` | Retrieve detailed call analysis |
+| WS | `/ws/live` | Live conversation intelligence |
+
+Document uploads are limited to 10 MiB and recording uploads to 50 MiB.
+
+## 🚀 Getting Started
+
+### Backend
+
+Prerequisites: Python, FFmpeg and Node.js.
+Python 3.12 is used in CI.
 
 ```bash
-# backend
-cd backend
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-python download_model.py          # one-time 40 MB Vosk model download
-uvicorn app.main:app --reload --port 8000
+git clone https://github.com/Pawanneetkaur/Salesmind.git
+cd Salesmind/backend
 
-# frontend (second terminal)
+python -m venv .venv
+source .venv/bin/activate
+
+pip install -r requirements.txt
+python download_model.py
+
+uvicorn app.main:app --port 8000
+```
+
+### Frontend
+
+From the repository root, in a second terminal:
+
+```bash
 cd frontend
 npm install
-npm run dev                        # http://localhost:5173
+npm run dev
 ```
 
-### Optional: enable LLM coaching (still free)
+Open: http://localhost:5173
 
-Get a free API key at [console.groq.com](https://console.groq.com) (no card
-required), then:
+Interactive API documentation: http://localhost:8000/docs
+
+### Optional LLM Configuration
+
+Configure before starting the backend.
+
+**Groq:**
 
 ```bash
-export GROQ_API_KEY=gsk_...        # Windows: set GROQ_API_KEY=gsk_...
+export GROQ_API_KEY=your_api_key
 ```
 
-Or run fully local with [Ollama](https://ollama.com):
+**Ollama:**
 
 ```bash
 export SALESMIND_LLM_PROVIDER=ollama
 ```
 
-Without either, the built-in rule-based coach is used automatically.
+Ollama requires a running local server and a downloaded model.
 
-## Using it
+Without configuration, SalesMind uses its built-in rule-based engine.
 
-- **Live session** — start a session, put the call on speakerphone, and toggle
-  the "who's speaking" switch as turns change. Tips and the engagement dial
-  update in real time; ending the session produces the debrief.
-- **Analyze a recording** — upload an MP3/WAV/M4A. Speakers are separated
-  automatically by voice pitch; the salesperson is identified as the speaker
-  who opens and dominates the call.
-- **Knowledge base** — upload playbooks for *your* industry to ground the
-  coaching. This is what makes SalesMind industry-agnostic.
-
-## Publish to GitHub
+## 🧪 Running Tests
 
 ```bash
-cd salesmind
-git init
-git add .
-git commit -m "SalesMind: real-time AI sales coaching platform"
-# create a new empty repo named salesmind on github.com, then:
-git remote add origin https://github.com/<your-username>/salesmind.git
-git branch -M main
-git push -u origin main
+cd backend
+pip install -r requirements-dev.txt
+python -m pytest -q
 ```
 
-## Roadmap (derived from the original problem statement)
+The current API test suite covers all six REST endpoints, including success paths, invalid input, failure handling and resource cleanup.
 
-- Per-salesperson longitudinal coaching: trends across calls
-- CRM export of debriefs and disqualification reasons
-- Multilingual STT models (Vosk ships 20+ languages)
-- Better diarization (ECAPA speaker embeddings) as an optional heavier mode
+## 📌 Design Trade-offs
+
+- Lightweight lexical retrieval instead of a dedicated vector database.
+- Explainable heuristic engagement scoring instead of a trained prediction model.
+- Offline speech recognition rather than mandatory cloud transcription.
+- Automatic heuristic speaker separation for recordings and manual speaker selection for live sessions.
+- LLM grounding and coaching-mode instructions reduce unsupported recommendations but do not guarantee their elimination.
+
+SalesMind is currently a local-first prototype. Authentication, multi-user isolation and production-scale persistence are not yet implemented. Groq-based coaching sends relevant conversation and knowledge context to an external service.
+
+Vosk installation compatibility may vary across operating systems.
+
+## 🗺️ Roadmap
+
+- WebSocket contract and lifecycle testing
+- End-to-end audio pipeline evaluation
+- Semantic retrieval and embedding-based search
+- Advanced speaker diarization
+- LLM response validation
+- CRM integration
+- Longitudinal salesperson performance analytics
+- Multilingual speech recognition
+
+---
+
+Built at the intersection of AI, real-time systems and intelligent decision-making.
