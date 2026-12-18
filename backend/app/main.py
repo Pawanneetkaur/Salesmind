@@ -254,19 +254,66 @@ async def live_session(ws: WebSocket):
     try:
         while True:
             msg = await ws.receive()
-            if "bytes" in msg and msg["bytes"]:
-                res = session.accept(msg["bytes"])
+
+            if msg["type"] == "websocket.disconnect":
+                break
+
+            if msg.get("bytes") is not None:
+                chunk = msg["bytes"]
+
+                if not chunk or len(chunk) % 2 != 0:
+                    await ws.send_json({
+                        "type": "error",
+                        "detail": "Invalid PCM16 audio frame"
+                    })
+                    continue
+
+                res = session.accept(chunk)
                 if res is None:
                     continue
                 if res["type"] == "partial":
                     await ws.send_json({"type": "partial", "text": res["text"]})
                 else:
                     await handle_final(res["utterance"])
-            elif "text" in msg and msg["text"]:
-                data = json.loads(msg["text"])
-                if data.get("event") == "speaker":
-                    current_role = data.get("role", "sales")
-                elif data.get("event") == "end":
+            elif msg.get("text") is not None:
+                try:
+                    data = json.loads(msg["text"])
+                except (ValueError, RecursionError):
+                    await ws.send_json({
+                        "type": "error",
+                        "detail": "Invalid JSON message"
+                    })
+                    continue
+
+                if not isinstance(data, dict):
+                    await ws.send_json({
+                        "type": "error",
+                        "detail": "Expected a JSON object"
+                    })
+                    continue
+
+                event = data.get("event")
+
+                if event not in ("speaker", "end"):
+                    await ws.send_json({
+                        "type": "error",
+                        "detail": "Unknown event"
+                    })
+                    continue
+
+                if event == "speaker":
+                    role = data.get("role")
+
+                    if role not in ("sales", "client"):
+                        await ws.send_json({
+                            "type": "error",
+                            "detail": "Invalid speaker role"
+                        })
+                        continue
+
+                    current_role = role
+
+                elif event == "end":
                     for u in session.finish():
                         await handle_final(u)
                     # enrich tones with prosody from the buffered session audio
@@ -280,5 +327,8 @@ async def live_session(ws: WebSocket):
                     await ws.send_json({"type": "summary",
                                         "engagement": engagement,
                                         "summary": summary})
+
+                    await ws.close(code=1000)
+                    return
     except WebSocketDisconnect:
         pass
