@@ -9,6 +9,7 @@ Both pipelines share the same analysis core: STT -> tone -> engagement -> coach.
 import asyncio
 import json
 import logging
+import re
 import os
 import tempfile
 import uuid
@@ -184,10 +185,30 @@ def list_calls():
 
 @app.get("/api/calls/{call_id}")
 def get_call(call_id: str):
+    if not re.fullmatch(r"[0-9a-f]{12}", call_id):
+        raise HTTPException(422, "Invalid call ID")
+
     p = CALLS_DIR / f"{call_id}.json"
-    if not p.exists():
-        raise HTTPException(404, "Call not found")
-    return json.loads(p.read_text())
+
+    try:
+        record = json.loads(p.read_text())
+
+        if not isinstance(record, dict) or record.get("id") != call_id:
+            raise ValueError("Invalid stored call record")
+
+        if not isinstance(record.get("engagement", {}), dict):
+            raise ValueError("Invalid engagement data")
+
+        return record
+
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Call not found") from exc
+
+    except (OSError, ValueError) as exc:
+        logging.getLogger(__name__).warning(
+            "Unreadable call record %s", call_id
+        )
+        raise HTTPException(500, "Call record is unreadable") from exc
 
 
 # ------------------------------------------------------------- live (stream)
