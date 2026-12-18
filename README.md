@@ -95,7 +95,7 @@ flowchart TD
 
 ## 🛡️ Engineering & Reliability
 
-- 50 passing automated backend tests
+- 63 passing automated backend tests
 - Automated CI on pushes and pull requests
 - API contract and regression testing
 - File validation and upload size limits
@@ -182,7 +182,7 @@ pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-The current API test suite covers all six REST endpoints, including success paths, invalid input, failure handling and resource cleanup.
+The current API test suite covers all six REST endpoints and the live WebSocket endpoint, including success paths, invalid input, failure handling and resource cleanup.
 
 ## 📌 Design Trade-offs
 
@@ -198,7 +198,7 @@ Vosk installation compatibility may vary across operating systems.
 
 ## 🗺️ Roadmap
 
-- WebSocket contract and lifecycle testing
+- WebSocket resource limits and service failure handling
 - End-to-end audio pipeline evaluation
 - Semantic retrieval and embedding-based search
 - Advanced speaker diarization
