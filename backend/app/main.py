@@ -8,6 +8,7 @@ Both pipelines share the same analysis core: STT -> tone -> engagement -> coach.
 """
 import asyncio
 import json
+import logging
 import os
 import tempfile
 import uuid
@@ -150,13 +151,35 @@ async def upload_call(file: UploadFile = File(...)):
 
 @app.get("/api/calls")
 def list_calls():
-    out = []
-    for p in sorted(CALLS_DIR.glob("*.json"), key=os.path.getmtime, reverse=True):
-        d = json.loads(p.read_text())
-        out.append({"id": d["id"], "filename": d.get("filename", ""),
-                    "level": d.get("engagement", {}).get("level"),
-                    "score": d.get("engagement", {}).get("score")})
-    return out
+    records = []
+
+    for p in CALLS_DIR.glob("*.json"):
+        try:
+            modified = p.stat().st_mtime
+            d = json.loads(p.read_text())
+
+            if not isinstance(d, dict) or d.get("id") != p.stem:
+                raise ValueError("Invalid call ID")
+
+            engagement = d.get("engagement", {})
+
+            if not isinstance(engagement, dict):
+                raise ValueError("Invalid engagement data")
+
+            records.append((modified, p.name, {
+                "id": d["id"],
+                "filename": d.get("filename", ""),
+                "level": engagement.get("level"),
+                "score": engagement.get("score")
+            }))
+
+        except (OSError, ValueError) as exc:
+            logging.getLogger(__name__).warning(
+                "Skipping invalid call record %s: %s", p.name, exc
+            )
+
+    records.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [item[2] for item in records]
 
 
 @app.get("/api/calls/{call_id}")
