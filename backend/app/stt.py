@@ -28,6 +28,10 @@ def get_model():
     return _model
 
 
+class AudioDecodeError(RuntimeError):
+    pass
+
+
 def convert_to_wav16k(input_path: str) -> str:
     """Convert any audio file (mp3/m4a/wav/webm...) to 16 kHz mono WAV via ffmpeg."""
     out = tempfile.NamedTemporaryFile(suffix=".wav", delete=False).name
@@ -35,10 +39,16 @@ def convert_to_wav16k(input_path: str) -> str:
         "ffmpeg", "-y", "-i", input_path,
         "-ar", str(SAMPLE_RATE), "-ac", "1", "-f", "wav", out,
     ]
-    proc = subprocess.run(cmd, capture_output=True)
-    if proc.returncode != 0:
-        raise RuntimeError(f"ffmpeg failed: {proc.stderr.decode()[-400:]}")
-    return out
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=120)
+        if proc.returncode != 0:
+            raise AudioDecodeError("Audio could not be decoded")
+        return out
+    except Exception as exc:
+        Path(out).unlink(missing_ok=True)
+        if isinstance(exc, (OSError, subprocess.TimeoutExpired)):
+            raise RuntimeError("Audio conversion unavailable or timed out") from exc
+        raise
 
 
 def transcribe_file(wav_path: str) -> list[dict]:
