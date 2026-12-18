@@ -11,6 +11,7 @@ import json
 import os
 import tempfile
 import uuid
+from pathlib import Path
 
 import numpy as np
 from fastapi import (FastAPI, File, UploadFile, WebSocket,
@@ -102,19 +103,44 @@ def analyze_call(wav_path: str) -> dict:
     }
 
 
+MAX_AUDIO_UPLOAD_BYTES = 50 * 1024 * 1024
+SUPPORTED_AUDIO_FORMATS = {".wav", ".mp3", ".m4a", ".webm", ".ogg", ".flac", ".aac", ".opus", ".aiff", ".aif", ".wma"}
+
 @app.post("/api/calls/upload")
 async def upload_call(file: UploadFile = File(...)):
-    raw = tempfile.NamedTemporaryFile(
-        suffix=os.path.splitext(file.filename)[1] or ".bin", delete=False).name
-    with open(raw, "wb") as f:
-        f.write(await file.read())
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in SUPPORTED_AUDIO_FORMATS:
+        raise HTTPException(415, "Unsupported audio format")
+
+    data = await file.read(MAX_AUDIO_UPLOAD_BYTES + 1)
+    if len(data) > MAX_AUDIO_UPLOAD_BYTES:
+        raise HTTPException(413, "Recording exceeds 50 MiB limit")
+    if not data:
+        raise HTTPException(422, "Recording is empty")
+
+    with tempfile.NamedTemporaryFile(
+        suffix=suffix, delete=False
+    ) as temp:
+        raw = temp.name
+    wav = None
     try:
-        wav = stt.convert_to_wav16k(raw)
+        with open(raw, "wb") as f:
+            f.write(data)
+
+        wav = await asyncio.to_thread(stt.convert_to_wav16k, raw)
         result = await asyncio.to_thread(analyze_call, wav)
+
+        if "error" in result:
+            raise HTTPException(422, result["error"])
+
+    except stt.AudioDecodeError as e:
+        raise HTTPException(422, str(e)) from e
     except RuntimeError as e:
-        raise HTTPException(500, str(e))
+        raise HTTPException(500, str(e)) from e
     finally:
-        os.unlink(raw)
+        Path(raw).unlink(missing_ok=True)
+        if wav is not None:
+            Path(wav).unlink(missing_ok=True)
     call_id = uuid.uuid4().hex[:12]
     result["id"] = call_id
     result["filename"] = file.filename
