@@ -40,11 +40,20 @@ def list_knowledge():
     return {"documents": kb.documents(), "chunks": len(kb.chunks)}
 
 
+MAX_KNOWLEDGE_UPLOAD_BYTES = 10 * 1024 * 1024
+
 @app.post("/api/knowledge")
 async def upload_knowledge(file: UploadFile = File(...)):
     if not file.filename.lower().endswith((".md", ".txt", ".pdf", ".docx")):
         raise HTTPException(400, "Supported: .md .txt .pdf .docx")
-    n = kb.add_document(file.filename, await file.read())
+    data = await file.read(MAX_KNOWLEDGE_UPLOAD_BYTES + 1)
+    if len(data) > MAX_KNOWLEDGE_UPLOAD_BYTES:
+        raise HTTPException(413, "Document exceeds 10 MiB limit")
+
+    try:
+        n = kb.add_document(file.filename, data)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     return {"filename": file.filename, "chunks_indexed": n}
 
 

@@ -8,6 +8,7 @@ Zero model downloads: pure scikit-learn TF-IDF.
 import json
 import re
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
@@ -56,9 +57,22 @@ class KnowledgeBase:
 
     def add_document(self, filename: str, data: bytes) -> int:
         dest = KNOWLEDGE_DIR / Path(filename).name
+        with TemporaryDirectory() as directory:
+            staged = Path(directory) / dest.name
+            staged.write_bytes(data)
+
+            try:
+                chunks = _chunk(_read_file(staged), dest.name)
+            except Exception as exc:
+                raise ValueError("Document could not be read") from exc
+
+            analyzer = TfidfVectorizer(stop_words="english").build_analyzer()
+            if not any(analyzer(c["text"]) for c in chunks):
+                raise ValueError("Document contains no searchable text")
+
         dest.write_bytes(data)
         self.reload()
-        return len([c for c in self.chunks if c["source"] == dest.name])
+        return len(chunks)
 
     def reload(self):
         self.chunks = []
