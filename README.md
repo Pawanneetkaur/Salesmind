@@ -95,7 +95,7 @@ flowchart TD
 
 ## 🛡️ Engineering & Reliability
 
-- 63 passing automated backend tests
+- 68 passing automated backend tests
 - Automated CI on pushes and pull requests
 - API contract and regression testing
 - File validation and upload size limits
