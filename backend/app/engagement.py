@@ -26,6 +26,30 @@ def _count(patterns: list[str], text: str) -> int:
     return sum(1 for p in patterns if re.search(p, t))
 
 
+
+def _count_buying_signals(text: str) -> int:
+    """Count buying patterns that do not overlap rejection phrases."""
+    t = text.lower()
+    rejection_spans = [
+        match.span()
+        for pattern in REJECTION_SIGNALS
+        for match in re.finditer(pattern, t)
+    ]
+
+    count = 0
+    for pattern in BUYING_SIGNALS:
+        for match in re.finditer(pattern, t):
+            overlaps = any(
+                match.start() < end and start < match.end()
+                for start, end in rejection_spans
+            )
+            if not overlaps:
+                count += 1
+                break
+
+    return count
+
+
 class EngagementTracker:
     """Rolling engagement state, updated per client utterance."""
 
@@ -51,7 +75,7 @@ class EngagementTracker:
         self.client_words += words
         delta = 0.0
 
-        buys = _count(BUYING_SIGNALS, text)
+        buys = _count_buying_signals(text)
         rejs = _count(REJECTION_SIGNALS, text)
         self.buying_hits += buys
         self.rejection_hits += rejs
